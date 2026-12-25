@@ -6393,16 +6393,20 @@ class PE:
         tools. This is a common trick to see in packed executables.
 
         If the 'ImageBase' optional argument is supplied, the file's relocations
-        will be applied to the image by calling the 'relocate_image()' method. Beware
-        that the relocation information is applied permanently.
+        will be applied to the returned image only. Call 'relocate_image()' to apply them
+        permanently.
         """
 
         # Rebase if requested
         if ImageBase is not None:
-            # Keep a copy of the image's data before modifying it by rebasing it
+            # Relocate a copy, to keep the original data and the parsed address fields
             original_data = self.__data__
-
-            self.relocate_image(ImageBase)
+            self.__data__ = bytearray(original_data)
+            try:
+                self._relocate_data(ImageBase - self.OPTIONAL_HEADER.ImageBase)
+                return self.get_memory_mapped_image(max_virtual_address)
+            finally:
+                self.__data__ = original_data
 
         # Collect all sections in one code block
         mapped_data = self.header
@@ -6447,10 +6451,6 @@ class PE:
                     # zero-padded in the mapped view.
                     section_data += b"\x00" * (virtual_size - len(section_data))
             mapped_data += section_data
-
-        # If the image was rebased, restore it to its original form
-        if ImageBase is not None:
-            self.__data__ = original_data
 
         return mapped_data
 
@@ -7574,22 +7574,11 @@ class PE:
         except PEFormatError:
             return False
 
-    def relocate_image(self, new_ImageBase):
-        """Apply the relocation information to the image using the provided image base.
+    def _relocate_data(self, relocation_difference):
+        """Apply the relocation information to the data, but not to the parsed fields.
 
-        This method will apply the relocation information to the image. Given the new
-        base, all the relocations will be processed and both the raw data and the
-        section's data will be fixed accordingly.
-        The resulting image can be retrieved as well through the method:
-
-            get_memory_mapped_image()
-
-        In order to get something that would more closely match what could be found in
-        memory once the Windows loader finished its work.
+        Return False if the PE has no relocation directory.
         """
-
-        relocation_difference = new_ImageBase - self.OPTIONAL_HEADER.ImageBase
-
         # Size of the value each relocation type fixes up
         relocation_target_sizes = {
             RELOCATION_TYPE["IMAGE_REL_BASED_HIGH"]: 2,
@@ -7717,7 +7706,26 @@ class PE:
                                 )
                                 & 0xFFFFFFFFFFFFFFFF,
                             )
+            return True
+        return False
 
+    def relocate_image(self, new_ImageBase):
+        """Apply the relocation information to the image using the provided image base.
+
+        This method will apply the relocation information to the image. Given the new
+        base, all the relocations will be processed and both the raw data and the
+        section's data will be fixed accordingly.
+        The resulting image can be retrieved as well through the method:
+
+            get_memory_mapped_image()
+
+        In order to get something that would more closely match what could be found in
+        memory once the Windows loader finished its work.
+        """
+
+        relocation_difference = new_ImageBase - self.OPTIONAL_HEADER.ImageBase
+
+        if self._relocate_data(relocation_difference):
             self.OPTIONAL_HEADER.ImageBase = new_ImageBase
 
             # correct VA (virtual address) occurrences in directory information
