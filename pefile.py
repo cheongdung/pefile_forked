@@ -6399,9 +6399,6 @@ class PE:
 
         # Rebase if requested
         if ImageBase is not None:
-            # Keep a copy of the image's data before modifying it by rebasing it
-            original_data = self.__data__
-
             self.relocate_image(ImageBase)
 
         # Collect all sections in one code block
@@ -6447,10 +6444,6 @@ class PE:
                     # zero-padded in the mapped view.
                     section_data += b"\x00" * (virtual_size - len(section_data))
             mapped_data += section_data
-
-        # If the image was rebased, restore it to its original form
-        if ImageBase is not None:
-            self.__data__ = original_data
 
         return mapped_data
 
